@@ -295,6 +295,14 @@ inline status_or<code_and_props> to_phy_engine_code_and_props_ec(json const& ele
         return code_and_props{PHY_ENGINE_E_PN_JUNCTION, {1e-14, 1.0, 1e-14, 1.0, 27.0, 1e-3, 5.0, 0.0, 1.0}};
     }
 
+    // ---- Comparator ----
+    if (model_id == "Comparator")
+    {
+        auto ll = get_required_float_ec(element_data, "Ll");
+        auto hl = get_required_float_ec(element_data, "Hl");
+        return code_and_props{PHY_ENGINE_E_COMPARATOR, { ll ? *ll.value : 0.0, hl ? *hl.value : 5.0 }};
+    }
+
     // ---- Sources ----
     if (model_id == "Current Source")
     {
