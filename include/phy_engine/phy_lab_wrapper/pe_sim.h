@@ -1170,6 +1170,50 @@ private:
 
             
 
+            if (model_id == "Slide Rheostat")
+            {
+                auto resistance_r = detail::get_required_float_ec(e.data(), "额定电阻");
+                if(!resistance_r) { return resistance_r.st; }
+                auto position_r = detail::get_required_float_ec(e.data(), "滑块位置");
+                if(!position_r) { return position_r.st; }
+                double const total = std::max(0.0, *resistance_r.value);
+                double const position = std::clamp(*position_r.value, 0.0, 1.0);
+                auto left_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {std::max(1e-5, total * position)}, "");
+                if(!left_r) { return left_r.st; }
+                auto right_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {std::max(1e-5, total * (1.0 - position))}, "");
+                if(!right_r) { return right_r.st; }
+                auto const left = *left_r.value;
+                auto const right = *right_r.value;
+                pin_map[pl_id][0] = endpoint{left, 0};
+                pin_map[pl_id][3] = endpoint{left, 1};
+                pin_map[pl_id][1] = endpoint{right, 0};
+                pin_map[pl_id][2] = endpoint{right, 1};
+                add_wire(endpoint{left, 1}, endpoint{right, 1});
+                continue;
+            }
+
+            if (model_id == "Analog Joystick")
+            {
+                auto resistance_r = detail::get_required_float_ec(e.data(), "额定电阻");
+                if(!resistance_r) { return resistance_r.st; }
+                double const half_resistance = std::max(1e-5, std::max(0.0, *resistance_r.value) * 0.5);
+                for (int axis = 0; axis < 2; ++axis)
+                {
+                    int const first = axis * 3;
+                    auto upper_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {half_resistance}, "");
+                    if(!upper_r) { return upper_r.st; }
+                    auto lower_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {half_resistance}, "");
+                    if(!lower_r) { return lower_r.st; }
+                    auto const upper = *upper_r.value;
+                    auto const lower = *lower_r.value;
+                    pin_map[pl_id][first] = endpoint{upper, 0};
+                    pin_map[pl_id][first + 1] = endpoint{upper, 1};
+                    pin_map[pl_id][first + 2] = endpoint{lower, 1};
+                    add_wire(endpoint{upper, 1}, endpoint{lower, 0});
+                }
+                continue;
+            }
+
             if (model_id == "8bit Input" || model_id == "8bit Display")
             {
                 int const code = model_id == "8bit Input" ? PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT : PHY_ENGINE_E_DIGITAL_EIGHT_BIT_DISPLAY;
