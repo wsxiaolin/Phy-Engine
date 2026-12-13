@@ -44,6 +44,8 @@ int main()
         21,  // square_gen
         22,  // pulse_gen
         23,  // triangle_gen
+        24,  // SPDT switch
+        25,  // DPDT switch
         50,  // BJT_NPN
         51,  // BJT_PNP
         52,  // nmosfet
@@ -55,7 +57,7 @@ int main()
     };
 
     // Property stream (positional), consumed only by the analog/non-linear models above.
-    // Total = 42 doubles.
+    // Total = 44 doubles.
     double props[] = {
         // 16: transformer_center_tap.n_total
         10.0,
@@ -91,6 +93,10 @@ int main()
         -1.0,
         50.0,
         0.2,
+        // 24: SPDT position (open)
+        0.0,
+        // 25: DPDT position (COM-NO)
+        1.0,
         // 50: BJT_NPN: Is, N, BetaF, Temp, Area
         1e-15,
         1.2,
@@ -152,12 +158,12 @@ int main()
         destroy_circuit(cptr, vec_pos, chunk_pos);
         return 7;
     }
-    if(!near(get_attr_d(c, vec_pos[8], chunk_pos[8], 2), 80.0) || !near(get_attr_d(c, vec_pos[9], chunk_pos[9], 4), 1.5))
+    if(!near(get_attr_d(c, vec_pos[10], chunk_pos[10], 2), 80.0) || !near(get_attr_d(c, vec_pos[11], chunk_pos[11], 4), 1.5))
     {
         destroy_circuit(cptr, vec_pos, chunk_pos);
         return 8;
     }
-    if(!near(get_attr_d(c, vec_pos[10], chunk_pos[10], 2), 0.7) || !near(get_attr_d(c, vec_pos[11], chunk_pos[11], 1), 0.01))
+    if(!near(get_attr_d(c, vec_pos[12], chunk_pos[12], 2), 0.7) || !near(get_attr_d(c, vec_pos[13], chunk_pos[13], 1), 0.01))
     {
         destroy_circuit(cptr, vec_pos, chunk_pos);
         return 9;
