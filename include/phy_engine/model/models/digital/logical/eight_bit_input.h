@@ -37,8 +37,13 @@ namespace phy_engine::model
         {
             case 0:
             {
-                if(vi.type != ::phy_engine::model::variant_type::ui8) [[unlikely]] { return false; }
-                clip.value = static_cast<::std::uint8_t>(vi.ui8);
+                if(vi.type == ::phy_engine::model::variant_type::ui8)
+                {
+                    clip.value = vi.ui8;
+                    return true;
+                }
+                if(vi.type != ::phy_engine::model::variant_type::d || vi.d < 0.0 || vi.d > 255.0) [[unlikely]] { return false; }
+                clip.value = static_cast<::std::uint8_t>(vi.d);
                 return true;
             }
             default: return false;
