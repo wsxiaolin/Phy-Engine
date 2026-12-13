@@ -20,6 +20,8 @@
 
 // controller
 #include "model/models/controller/switch.h"
+#include "model/models/controller/spdt_switch.h"
+#include "model/models/controller/dpdt_switch.h"
 
 // non-linear
 #include "model/models/non-linear/PN_junction.h"

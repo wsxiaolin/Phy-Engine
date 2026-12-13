@@ -414,10 +414,10 @@ inline status_or<code_and_props> to_phy_engine_code_and_props_ec(json const& ele
     // ---- Switches ----
     if (model_id == "SPDT Switch" || model_id == "DPDT Switch")
     {
-        auto st = get_required_int01_ec(element_data, "开关");
-        if(!st) { return st.st; }
+        auto position = get_required_float_ec(element_data, "开关");
+        if(!position) { return position.st; }
         int code = (model_id == "SPDT Switch") ? PHY_ENGINE_E_SWITCH_SPDT : PHY_ENGINE_E_SWITCH_DPDT;
-        return code_and_props{code, { static_cast<double>(*st.value) }};
+        return code_and_props{code, { std::floor(std::clamp(*position.value, 0.0, 2.0)) }};
     }
     if (model_id == "Spark Gap")
     {
@@ -822,7 +822,8 @@ public:
 
         for (std::size_t i{}; i < comp_size_; ++i)
         {
-            if (comp_codes_[i] != PHY_ENGINE_E_DIGITAL_INPUT && comp_codes_[i] != PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT)
+            if (comp_codes_[i] != PHY_ENGINE_E_DIGITAL_INPUT && comp_codes_[i] != PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT &&
+                comp_codes_[i] != PHY_ENGINE_E_SWITCH_SPDT && comp_codes_[i] != PHY_ENGINE_E_SWITCH_DPDT)
             {
                 continue;
             }
@@ -847,7 +848,7 @@ public:
                     return detail::err(std::errc::io_error, "circuit_set_model_digital failed");
                 }
             }
-            else
+            else if (comp_codes_[i] == PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT)
             {
                 auto value_r = detail::get_required_float_ec(el, "十进制");
                 if(!value_r) { return value_r.st; }
@@ -855,6 +856,16 @@ public:
                 if (circuit_set_model_double_by_name(circuit_ptr_, vec_pos_[i], chunk_pos_[i], "value", 5, value) != 0)
                 {
                     return detail::err(std::errc::io_error, "circuit_set_model_double_by_name failed for 8bit Input value");
+                }
+            }
+            else
+            {
+                auto position_r = detail::get_required_float_ec(el, "开关");
+                if(!position_r) { return position_r.st; }
+                auto const position = std::floor(std::clamp(*position_r.value, 0.0, 2.0));
+                if (circuit_set_model_double_by_name(circuit_ptr_, vec_pos_[i], chunk_pos_[i], "Position", 8, position) != 0)
+                {
+                    return detail::err(std::errc::io_error, "circuit_set_model_double_by_name failed for switch position");
                 }
             }
         }
@@ -1188,6 +1199,24 @@ private:
                 auto const element = *element_r.value;
                 pin_map[pl_id][0] = endpoint{element, 0};
                 pin_map[pl_id][1] = endpoint{element, 1};
+                continue;
+            }
+
+            if (model_id == "SPDT Switch" || model_id == "DPDT Switch")
+            {
+                auto cp = detail::to_phy_engine_code_and_props_ec(e.data());
+                if(!cp) { return cp.st; }
+                auto element_r = add_pe_element(cp.value->code, std::move(cp.value->props), pl_id);
+                if(!element_r) { return element_r.st; }
+                auto const element = *element_r.value;
+                int const pole_count = model_id == "SPDT Switch" ? 1 : 2;
+                for (int pole = 0; pole < pole_count; ++pole)
+                {
+                    int const pin = pole * 3;
+                    pin_map[pl_id][pin] = endpoint{element, pin + 1};
+                    pin_map[pl_id][pin + 1] = endpoint{element, pin};
+                    pin_map[pl_id][pin + 2] = endpoint{element, pin + 2};
+                }
                 continue;
             }
 

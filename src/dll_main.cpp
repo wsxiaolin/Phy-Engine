@@ -1871,6 +1871,18 @@ void build_netlist_from_wires(phy_engine::netlist::netlist& nl,
             g.phase = *((*curr_prop_ptr)++);
             return add_model(nl, ::std::move(g));
         }
+        case 24:
+        {
+            ::phy_engine::model::spdt_switch s{};
+            s.position = static_cast<::std::uint8_t>(::std::clamp(*((*curr_prop_ptr)++), 0.0, 2.0));
+            return add_model(nl, ::std::move(s));
+        }
+        case 25:
+        {
+            ::phy_engine::model::dpdt_switch s{};
+            s.position = static_cast<::std::uint8_t>(::std::clamp(*((*curr_prop_ptr)++), 0.0, 2.0));
+            return add_model(nl, ::std::move(s));
+        }
         case 50:
         {
             // NPN BJT: Is, N, BetaF, Temp, Area
