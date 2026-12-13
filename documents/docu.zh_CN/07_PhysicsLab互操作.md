@@ -41,6 +41,8 @@ PE 仓库内置 `phy_lab_wrapper`，用于读写 PhysicsLab 的 `.sav`（本质�
 
 注意：该适配器要求链接 `create_circuit()/analyze_circuit()/...` 的实现（本仓库实现位于 `src/dll_main.cpp`）。
 
+PL→PE 适配器还将部分 Unity 元件展开为 PE 网络：`8bit Input/Display` 和 `Schmitt Trigger` 使用对应数字模型；SPDT/DPDT 支持断开、COM-NO、COM-NC 三个开关位置；`Analog Joystick` 和 `Slide Rheostat` 展开为内部电阻分压网络。相关回归测试位于 `test/0014.phy_lab_wrapper/`。
+
 ## 3) PE → PL 导出：`pe_to_pl.h`
 
 头文件：`include/phy_engine/phy_lab_wrapper/pe_to_pl.h`
