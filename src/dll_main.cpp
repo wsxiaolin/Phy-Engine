@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -270,8 +271,10 @@ inline void set_phy_engine_error(::std::string msg)
 
 [[nodiscard]] inline bool read_text_file(::std::filesystem::path const& path, ::fast_io::u8string& out_text) noexcept
 {
+#if defined(__cpp_exceptions)
     try
     {
+#endif
         ::std::ifstream ifs(path, ::std::ios::binary);
         if(!ifs.is_open()) { return false; }
         ifs.seekg(0, ::std::ios::end);
@@ -283,11 +286,13 @@ inline void set_phy_engine_error(::std::string msg)
         if(size != 0) { ifs.read(buf.data(), static_cast<::std::streamsize>(size)); }
         out_text.assign(::fast_io::u8string_view{reinterpret_cast<char8_t const*>(buf.data()), buf.size()});
         return true;
+#if defined(__cpp_exceptions)
     }
     catch(...)
     {
         return false;
     }
+#endif
 }
 
 struct verilog_include_context
@@ -404,8 +409,10 @@ extern "C" void* verilog_runtime_create(char const* src,
         set_phy_engine_error("verilog_runtime_create: src is null");
         return nullptr;
     }
+#if defined(__cpp_exceptions)
     try
     {
+#endif
         auto* rt = new (::std::nothrow) verilog_runtime_handle{};
         if(rt == nullptr)
         {
@@ -492,6 +499,7 @@ extern "C" void* verilog_runtime_create(char const* src,
         }
 
         return rt;
+#if defined(__cpp_exceptions)
     }
     catch(::std::exception const& e)
     {
@@ -503,6 +511,7 @@ extern "C" void* verilog_runtime_create(char const* src,
         set_phy_engine_error("verilog_runtime_create: unknown exception");
         return nullptr;
     }
+#endif
 }
 
 extern "C" void verilog_runtime_destroy(void* runtime_ptr)
@@ -764,8 +773,10 @@ extern "C" int verilog_runtime_set_signal_value(void* runtime_ptr, ::std::size_t
 extern "C" void* pl_experiment_create(int type_value)
 {
     ::phy_engine::phy_lab_wrapper::detail::clear_last_error();
+#if defined(__cpp_exceptions)
     try
     {
+#endif
         auto* ex = new (::std::nothrow)
             ::phy_engine::phy_lab_wrapper::experiment(::phy_engine::phy_lab_wrapper::experiment::create(
                 static_cast<::phy_engine::phy_lab_wrapper::experiment_type>(type_value)));
@@ -775,6 +786,7 @@ extern "C" void* pl_experiment_create(int type_value)
             return nullptr;
         }
         return ex;
+#if defined(__cpp_exceptions)
     }
     catch(::std::exception const& e)
     {
@@ -786,6 +798,7 @@ extern "C" void* pl_experiment_create(int type_value)
         set_phy_engine_error("pl_experiment_create: unknown exception");
         return nullptr;
     }
+#endif
 }
 
 extern "C" void* pl_experiment_load_from_string(char const* sav_json, ::std::size_t sav_json_size)
@@ -1871,6 +1884,22 @@ void build_netlist_from_wires(phy_engine::netlist::netlist& nl,
             g.phase = *((*curr_prop_ptr)++);
             return add_model(nl, ::std::move(g));
         }
+        case 24:
+        {
+            ::phy_engine::model::spdt_switch s{};
+            double const position = *((*curr_prop_ptr)++);
+            if(!::std::isfinite(position)) { return {}; }
+            s.position = static_cast<::std::uint8_t>(::std::clamp(position, 0.0, 2.0));
+            return add_model(nl, ::std::move(s));
+        }
+        case 25:
+        {
+            ::phy_engine::model::dpdt_switch s{};
+            double const position = *((*curr_prop_ptr)++);
+            if(!::std::isfinite(position)) { return {}; }
+            s.position = static_cast<::std::uint8_t>(::std::clamp(position, 0.0, 2.0));
+            return add_model(nl, ::std::move(s));
+        }
         case 50:
         {
             // NPN BJT: Is, N, BetaF, Temp, Area
@@ -2050,8 +2079,8 @@ void build_netlist_from_wires(phy_engine::netlist::netlist& nl,
         {
             // Digital EIGHT_BIT_INPUT: value (0..255)
             double const v = *((*curr_prop_ptr)++);
-            auto const init = (v < 0.0) ? 0u : (v > 255.0 ? 255u : static_cast<unsigned>(v));
-            return add_model(nl, ::phy_engine::model::EIGHT_BIT_INPUT{.value = static_cast<::std::uint8_t>(init)});
+            if(!(v >= 0.0 && v <= 255.0)) { return {}; }
+            return add_model(nl, ::phy_engine::model::EIGHT_BIT_INPUT{.value = static_cast<::std::uint8_t>(v)});
         }
         case 232:
             // Digital EIGHT_BIT_DISPLAY

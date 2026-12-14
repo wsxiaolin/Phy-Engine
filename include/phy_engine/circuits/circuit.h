@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -99,7 +99,8 @@ namespace phy_engine
         ::fast_io::vector<::std::complex<double>> newton_prev_branch{};
 
         ::phy_engine::digital::digital_node_update_table digital_update_tables{};            // digital
-        ::fast_io::vector<::phy_engine::digital::need_operate_analog_node_t> digital_out{};  // digital
+        ::fast_io::vector<::phy_engine::digital::analog_node_drive_t> digital_out{};  // digital
+        bool digital_analog_conflict{};
         ::fast_io::vector<::phy_engine::model::model_base*> before_all_clk_digital_model{};  // digital
         ::fast_io::vector<::phy_engine::model::model_base*> after_all_clk_digital_model{};   // digital
 
@@ -295,12 +296,36 @@ namespace phy_engine
             return true;
         }
 
+        void queue_digital_analog_output(double voltage, ::phy_engine::model::node_t* node) noexcept
+        {
+            if(node == nullptr) { return; }
+            for(auto const& drive: digital_out)
+            {
+                if(drive.node == node)
+                {
+                    if(drive.voltage != voltage) { digital_analog_conflict = true; }
+                    return;
+                }
+            }
+            digital_out.push_back({voltage, node});
+        }
+
+        void queue_digital_analog_outputs(::phy_engine::digital::need_operate_analog_node_t const& outputs) noexcept
+        {
+            queue_digital_analog_output(outputs.voltage, outputs.need_to_operate_analog_node);
+            for(::std::size_t i{}; i < outputs.additional_drive_count; ++i)
+            {
+                auto const& drive{outputs.additional_drives[i]};
+                queue_digital_analog_output(drive.voltage, drive.node);
+            }
+        }
+
         void before_digital_clk() noexcept
         {
             for(auto i: before_all_clk_digital_model)
             {
                 auto const rt{i->ptr->update_digital_clk(digital_update_tables, tr_duration, ::phy_engine::model::digital_update_method_t::before_all_clk)};
-                if(rt.need_to_operate_analog_node) { digital_out.push_back(rt); }
+                queue_digital_analog_outputs(rt);
             }
         }
 
@@ -330,7 +355,7 @@ namespace phy_engine
                     {
                         auto const rt{
                             model->ptr->update_digital_clk(digital_update_tables, tr_duration, ::phy_engine::model::digital_update_method_t::update_table)};
-                        if(rt.need_to_operate_analog_node) { digital_out.push_back(rt); }
+                        queue_digital_analog_outputs(rt);
                     }
                 }
             }
@@ -341,13 +366,14 @@ namespace phy_engine
             for(auto i: after_all_clk_digital_model)
             {
                 auto const rt{i->ptr->update_digital_clk(digital_update_tables, tr_duration, ::phy_engine::model::digital_update_method_t::after_all_clk)};
-                if(rt.need_to_operate_analog_node) { digital_out.push_back(rt); }
+                queue_digital_analog_outputs(rt);
             }
         }
 
         void digital_clk() noexcept
         {
             digital_out.clear();
+            digital_analog_conflict = false;
             before_digital_clk();
             update_table_digital_clk();
             after_table_digital_clk();
@@ -449,6 +475,7 @@ namespace phy_engine
             last_step = 0.0;
 
             digital_out.clear();
+            digital_analog_conflict = false;
             digital_update_tables.always_tables.clear();
             digital_update_tables.tables.clear();
 
@@ -986,6 +1013,7 @@ namespace phy_engine
 
         bool solve_once() noexcept
         {
+            if(digital_analog_conflict) { return false; }
             using clock = ::std::chrono::steady_clock;
             bool const prof{details::profile_solve_enabled()};
             auto const t_total0 = clock::now();
@@ -1013,12 +1041,13 @@ namespace phy_engine
 
             // setup digital
             ::std::size_t digital_branch_counter{};
-            for(auto const [v, n]: digital_out)
+            for(auto const& drive: digital_out)
             {
                 auto const k{digital_branch_counter++};
-                mna.B_ref(n->node_index, k) = 1.0;
-                mna.C_ref(k, n->node_index) = 1.0;
-                mna.E_ref(k) = v;
+                auto* node{drive.node};
+                mna.B_ref(node->node_index, k) = 1.0;
+                mna.C_ref(k, node->node_index) = 1.0;
+                mna.E_ref(k) = drive.voltage;
             }
 
             // iterate

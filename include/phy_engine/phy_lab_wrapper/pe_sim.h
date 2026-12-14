@@ -10,6 +10,7 @@
 #include <phy_engine/dll_api.h>
 #include <phy_engine/netlist/operation.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstddef>
@@ -260,7 +261,7 @@ inline status_or<code_and_props> to_phy_engine_code_and_props_ec(json const& ele
     if (model_id == "JK Flipflop") return code_and_props{PHY_ENGINE_E_DIGITAL_JKFF, {}};
 
     // Higher-level modules are expanded by the adapter (see `circuit::build_`).
-    if (model_id == "Counter" || model_id == "Random Generator" || model_id == "8bit Input" || model_id == "8bit Display")
+    if (model_id == "Counter" || model_id == "Random Generator")
     {
         return err(std::errc::invalid_argument, "internal: high-level module should be expanded by adapter: " + model_id);
     }
@@ -293,6 +294,44 @@ inline status_or<code_and_props> to_phy_engine_code_and_props_ec(json const& ele
         model_id == "Photodiode")
     {
         return code_and_props{PHY_ENGINE_E_PN_JUNCTION, {1e-14, 1.0, 1e-14, 1.0, 27.0, 1e-3, 5.0, 0.0, 1.0}};
+    }
+
+    if (model_id == "8bit Input")
+    {
+        auto value = get_required_float_ec(element_data, "十进制");
+        if(!value) { return value.st; }
+        if(!std::isfinite(*value.value) || *value.value < 0.0 || *value.value > 255.0)
+        {
+            return err(std::errc::invalid_argument, "8bit Input value must be in [0, 255]");
+        }
+        return code_and_props{PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT, { std::floor(*value.value) }};
+    }
+    if (model_id == "8bit Display")
+    {
+        return code_and_props{PHY_ENGINE_E_DIGITAL_EIGHT_BIT_DISPLAY, {}};
+    }
+    if (model_id == "Schmitt Trigger")
+    {
+        auto vth_low = get_required_float_ec(element_data, "负向阈值");
+        if(!vth_low) { return vth_low.st; }
+        auto vth_high = get_required_float_ec(element_data, "正向阈值");
+        if(!vth_high) { return vth_high.st; }
+        auto inverted = get_required_float_ec(element_data, "工作模式");
+        if(!inverted) { return inverted.st; }
+        auto low = get_required_float_ec(element_data, "低电准位");
+        if(!low) { return low.st; }
+        auto high = get_required_float_ec(element_data, "高电准位");
+        if(!high) { return high.st; }
+        return code_and_props{PHY_ENGINE_E_DIGITAL_SCHMITT_TRIGGER,
+                              { *vth_low.value, *vth_high.value, *inverted.value != 0.0 ? 1.0 : 0.0, *low.value, *high.value }};
+    }
+
+    // ---- Comparator ----
+    if (model_id == "Comparator")
+    {
+        auto ll = get_required_float_ec(element_data, "Ll");
+        auto hl = get_required_float_ec(element_data, "Hl");
+        return code_and_props{PHY_ENGINE_E_COMPARATOR, { ll ? *ll.value : 0.0, hl ? *hl.value : 5.0 }};
     }
 
     // ---- Sources ----
@@ -378,10 +417,11 @@ inline status_or<code_and_props> to_phy_engine_code_and_props_ec(json const& ele
     // ---- Switches ----
     if (model_id == "SPDT Switch" || model_id == "DPDT Switch")
     {
-        auto st = get_required_int01_ec(element_data, "开关");
-        if(!st) { return st.st; }
+        auto position = get_required_float_ec(element_data, "开关");
+        if(!position) { return position.st; }
+        if(!std::isfinite(*position.value)) { return err(std::errc::invalid_argument, "switch position must be finite"); }
         int code = (model_id == "SPDT Switch") ? PHY_ENGINE_E_SWITCH_SPDT : PHY_ENGINE_E_SWITCH_DPDT;
-        return code_and_props{code, { static_cast<double>(*st.value) }};
+        return code_and_props{code, { std::floor(std::clamp(*position.value, 0.0, 2.0)) }};
     }
     if (model_id == "Spark Gap")
     {
@@ -786,7 +826,8 @@ public:
 
         for (std::size_t i{}; i < comp_size_; ++i)
         {
-            if (comp_codes_[i] != PHY_ENGINE_E_DIGITAL_INPUT)
+            if (comp_codes_[i] != PHY_ENGINE_E_DIGITAL_INPUT && comp_codes_[i] != PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT &&
+                comp_codes_[i] != PHY_ENGINE_E_SWITCH_SPDT && comp_codes_[i] != PHY_ENGINE_E_SWITCH_DPDT)
             {
                 continue;
             }
@@ -801,12 +842,40 @@ public:
                 return detail::err(std::errc::invalid_argument, "unknown element identifier: " + comp_element_ids_[i]);
             }
             auto const& el = el_ptr->data();
-            auto state01_r = detail::get_required_int01_ec(el, "开关");
-            if(!state01_r) { return state01_r.st; }
-            int state01 = (*state01_r.value != 0) ? 1 : 0;
-            if (circuit_set_model_digital(circuit_ptr_, vec_pos_[i], chunk_pos_[i], 0, static_cast<std::uint8_t>(state01)) != 0)
+            if (comp_codes_[i] == PHY_ENGINE_E_DIGITAL_INPUT)
             {
-                return detail::err(std::errc::io_error, "circuit_set_model_digital failed");
+                auto state01_r = detail::get_required_int01_ec(el, "开关");
+                if(!state01_r) { return state01_r.st; }
+                int state01 = (*state01_r.value != 0) ? 1 : 0;
+                if (circuit_set_model_digital(circuit_ptr_, vec_pos_[i], chunk_pos_[i], 0, static_cast<std::uint8_t>(state01)) != 0)
+                {
+                    return detail::err(std::errc::io_error, "circuit_set_model_digital failed");
+                }
+            }
+            else if (comp_codes_[i] == PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT)
+            {
+                auto value_r = detail::get_required_float_ec(el, "十进制");
+                if(!value_r) { return value_r.st; }
+                auto const value = *value_r.value;
+                if(!std::isfinite(value) || value < 0.0 || value > 255.0)
+                {
+                    return detail::err(std::errc::invalid_argument, "8bit Input value must be in [0, 255]");
+                }
+                if (circuit_set_model_double_by_name(circuit_ptr_, vec_pos_[i], chunk_pos_[i], "value", 5, std::floor(value)) != 0)
+                {
+                    return detail::err(std::errc::io_error, "circuit_set_model_double_by_name failed for 8bit Input value");
+                }
+            }
+            else
+            {
+                auto position_r = detail::get_required_float_ec(el, "开关");
+                if(!position_r) { return position_r.st; }
+                if(!std::isfinite(*position_r.value)) { return detail::err(std::errc::invalid_argument, "switch position must be finite"); }
+                auto const position = std::floor(std::clamp(*position_r.value, 0.0, 2.0));
+                if (circuit_set_model_double_by_name(circuit_ptr_, vec_pos_[i], chunk_pos_[i], "Position", 8, position) != 0)
+                {
+                    return detail::err(std::errc::io_error, "circuit_set_model_double_by_name failed for switch position");
+                }
             }
         }
         return {};
@@ -851,6 +920,35 @@ public:
                 auto state = (d_n >= 1) ? s.pin_digital[s.pin_digital_ord[i] + 0] : static_cast<std::uint8_t>(PHY_ENGINE_D_L);
                 detail::ensure_object(el, "Properties");
                 el["Properties"]["状态"] = detail::map_logic_output_state(state, opt);
+                continue;
+            }
+
+            if (comp_codes_[i] == PHY_ENGINE_E_DIGITAL_EIGHT_BIT_DISPLAY)
+            {
+                detail::ensure_object(el, "Statistics");
+                auto& st = el["Statistics"];
+                std::uint8_t value{};
+                auto pin_count = s.pin_digital_ord[i + 1] - s.pin_digital_ord[i];
+                auto voltage_count = s.pin_voltage_ord[i + 1] - s.pin_voltage_ord[i];
+                auto* model = circuit_ptr_ != nullptr ? ::phy_engine::netlist::get_model(
+                    static_cast<::phy_engine::circult*>(circuit_ptr_)->get_netlist(),
+                    ::phy_engine::netlist::model_pos{vec_pos_[i], chunk_pos_[i]}) : nullptr;
+                auto pin_view = model != nullptr && model->ptr != nullptr ? model->ptr->generate_pin_view() : ::phy_engine::model::pin_view{};
+                for (std::size_t pin{}; pin < std::min<std::size_t>(pin_count, 8); ++pin)
+                {
+                    auto const state = s.pin_digital[s.pin_digital_ord[i] + pin];
+                    auto const voltage = pin < voltage_count ? s.pin_voltage[s.pin_voltage_ord[i] + pin] : 0.0;
+                    auto const* node = pin < pin_view.size ? pin_view.pins[pin].nodes : nullptr;
+                    // The digital samplers encode analog pins as L (binary) or X (4-state).
+                    // Only those pins use the display's 5V threshold; digital X/Z keep mapping low.
+                    auto const high = node != nullptr && node->num_of_analog_node != 0
+                                        ? std::isfinite(voltage) && voltage >= 5.0
+                                        : state == PHY_ENGINE_D_H;
+                    auto const bit = static_cast<unsigned>(7 - pin);
+                    if(high) { value |= static_cast<std::uint8_t>(1u << bit); }
+                    st[std::to_string(pin)] = high ? 1 : 0;
+                }
+                st["十进制"] = value;
                 continue;
             }
 
@@ -1091,6 +1189,100 @@ private:
             }
 
             
+
+            if (model_id == "Slide Rheostat")
+            {
+                auto resistance_r = detail::get_required_float_ec(e.data(), "额定电阻");
+                if(!resistance_r) { return resistance_r.st; }
+                auto position_r = detail::get_required_float_ec(e.data(), "滑块位置");
+                if(!position_r) { return position_r.st; }
+                double const total = std::max(0.0, *resistance_r.value);
+                double const position = std::clamp(*position_r.value, 0.0, 1.0);
+                auto left_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {std::max(1e-5, total * position)}, "");
+                if(!left_r) { return left_r.st; }
+                auto right_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {std::max(1e-5, total * (1.0 - position))}, "");
+                if(!right_r) { return right_r.st; }
+                auto const left = *left_r.value;
+                auto const right = *right_r.value;
+                pin_map[pl_id][0] = endpoint{left, 0};
+                pin_map[pl_id][3] = endpoint{left, 1};
+                pin_map[pl_id][1] = endpoint{right, 0};
+                pin_map[pl_id][2] = endpoint{right, 1};
+                add_wire(endpoint{left, 1}, endpoint{right, 1});
+                continue;
+            }
+
+            if (model_id == "Analog Joystick")
+            {
+                auto resistance_r = detail::get_required_float_ec(e.data(), "额定电阻");
+                if(!resistance_r) { return resistance_r.st; }
+                double const half_resistance = std::max(1e-5, std::max(0.0, *resistance_r.value) * 0.5);
+                for (int axis = 0; axis < 2; ++axis)
+                {
+                    int const first = axis * 3;
+                    auto upper_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {half_resistance}, "");
+                    if(!upper_r) { return upper_r.st; }
+                    auto lower_r = add_pe_element(PHY_ENGINE_E_RESISTOR, {half_resistance}, "");
+                    if(!lower_r) { return lower_r.st; }
+                    auto const upper = *upper_r.value;
+                    auto const lower = *lower_r.value;
+                    pin_map[pl_id][first] = endpoint{upper, 0};
+                    pin_map[pl_id][first + 1] = endpoint{upper, 1};
+                    pin_map[pl_id][first + 2] = endpoint{lower, 1};
+                    add_wire(endpoint{upper, 1}, endpoint{lower, 0});
+                }
+                continue;
+            }
+
+            if (model_id == "8bit Input" || model_id == "8bit Display")
+            {
+                int const code = model_id == "8bit Input" ? PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT : PHY_ENGINE_E_DIGITAL_EIGHT_BIT_DISPLAY;
+                std::vector<double> props;
+                if (model_id == "8bit Input")
+                {
+                    auto cp = detail::to_phy_engine_code_and_props_ec(e.data());
+                    if(!cp) { return cp.st; }
+                    props = std::move(cp.value->props);
+                }
+                auto element_r = add_pe_element(code, std::move(props), pl_id);
+                if(!element_r) { return element_r.st; }
+                auto const element = *element_r.value;
+                for (int pin = 0; pin < 8; ++pin)
+                {
+                    pin_map[pl_id][pin] = endpoint{element, pin};
+                }
+                continue;
+            }
+
+            if (model_id == "Schmitt Trigger")
+            {
+                auto cp = detail::to_phy_engine_code_and_props_ec(e.data());
+                if(!cp) { return cp.st; }
+                auto element_r = add_pe_element(cp.value->code, std::move(cp.value->props), pl_id);
+                if(!element_r) { return element_r.st; }
+                auto const element = *element_r.value;
+                pin_map[pl_id][0] = endpoint{element, 0};
+                pin_map[pl_id][1] = endpoint{element, 1};
+                continue;
+            }
+
+            if (model_id == "SPDT Switch" || model_id == "DPDT Switch")
+            {
+                auto cp = detail::to_phy_engine_code_and_props_ec(e.data());
+                if(!cp) { return cp.st; }
+                auto element_r = add_pe_element(cp.value->code, std::move(cp.value->props), pl_id);
+                if(!element_r) { return element_r.st; }
+                auto const element = *element_r.value;
+                int const pole_count = model_id == "SPDT Switch" ? 1 : 2;
+                for (int pole = 0; pole < pole_count; ++pole)
+                {
+                    int const pin = pole * 3;
+                    pin_map[pl_id][pin] = endpoint{element, pin + 1};
+                    pin_map[pl_id][pin + 1] = endpoint{element, pin};
+                    pin_map[pl_id][pin + 2] = endpoint{element, pin + 2};
+                }
+                continue;
+            }
 
             // ---- PL macro: D Flipflop (DFF + optional ~Q inverter) ----
             // physicsLab pin order:

@@ -146,7 +146,7 @@ int main()
         c.set_analyze_type(::phy_engine::analyze_type::DC);
         auto& nl{c.get_netlist()};
 
-        auto [bus_src, bus_src_pos]{add_model(nl, ::phy_engine::model::EIGHT_BIT_INPUT{.value = 0xA5})};
+        auto [bus_src, bus_src_pos]{add_model(nl, ::phy_engine::model::EIGHT_BIT_INPUT{.value = 0xFF})};
         auto [bus_sink, bus_sink_pos]{add_model(nl, ::phy_engine::model::EIGHT_BIT_DISPLAY{})};
 
         for(int pin = 0; pin < 8; ++pin)
@@ -157,6 +157,13 @@ int main()
         }
 
         if(!c.analyze()) { return false; }
+        c.digital_clk();
+        if(get_ui8(bus_sink, 0) != 0xFF) { return false; }
+
+        ::phy_engine::model::variant vi{};
+        vi.type = vt::ui8;
+        vi.ui8 = 0xA5;
+        if(!bus_src->ptr->set_attribute(0, vi)) { return false; }
         c.digital_clk();
         return get_ui8(bus_sink, 0) == 0xA5;
     };

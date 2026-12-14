@@ -1,0 +1,36 @@
+name: Targeted engine tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: targeted-engine-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  targeted-tests:
+    runs-on: ubuntu-latest
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure model and wrapper smoke targets
+        run: >-
+          cmake -S test -B build-targeted-tests
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_FLAGS_DEBUG='-O0 -g0'
+          -DPHY_ENGINE_ENABLE_OPENMP=OFF
+          -DPHY_ENGINE_TEST_TARGETS='digital_blocks_smoke;eight_bit_input_contract;spdt_dpdt_mna_contract;pl_pe_digital_components_smoke;pl_pe_spdt_dpdt_smoke'
+      - name: Build targeted tests
+        run: >-
+          cmake --build build-targeted-tests
+          --target digital_blocks_smoke eight_bit_input_contract spdt_dpdt_mna_contract pl_pe_digital_components_smoke pl_pe_spdt_dpdt_smoke
+          --parallel 2
+      - name: Run targeted tests
+        run: >-
+          ctest --test-dir build-targeted-tests --output-on-failure
+          -R '^(digital_blocks_smoke|eight_bit_input_contract|spdt_dpdt_mna_contract|pl_pe_digital_components_smoke|pl_pe_spdt_dpdt_smoke)$'
