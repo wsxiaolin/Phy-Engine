@@ -22,7 +22,7 @@ namespace phy_engine::model
 
     inline constexpr bool set_attribute_define(::phy_engine::model::model_reserve_type_t<spdt_switch>, spdt_switch& s, ::std::size_t n, ::phy_engine::model::variant vi) noexcept
     {
-        if(n != 0 || vi.type != ::phy_engine::model::variant_type::d || vi.d < 0.0 || vi.d > 2.0) [[unlikely]] { return false; }
+        if(n != 0 || vi.type != ::phy_engine::model::variant_type::d || vi.d != vi.d || vi.d < 0.0 || vi.d > 2.0) [[unlikely]] { return false; }
         s.position = static_cast<::std::uint8_t>(vi.d);
         return true;
     }
@@ -42,13 +42,22 @@ namespace phy_engine::model
         auto stamp = [&](::std::size_t branch, ::std::size_t pin, bool closed) constexpr noexcept {
             auto* common = s.pins[0].nodes;
             auto* contact = s.pins[pin].nodes;
-            if(common == nullptr || contact == nullptr) { return; }
             auto const k = s.branches[branch].index;
+            auto const open_diagonal = mna.r_open > 0.0 ? -mna.r_open : -1e12;
+
+            // MNA values are cleared before each stamp, so isolated branches need only their current constraint.
+            bool const same_node = common != nullptr && contact != nullptr && (common == contact || common->node_index == contact->node_index);
+            if(!closed || common == nullptr || contact == nullptr || same_node)
+            {
+                mna.D_ref(k, k) = open_diagonal;
+                return;
+            }
+
             mna.B_ref(common->node_index, k) = 1.0;
             mna.B_ref(contact->node_index, k) = -1.0;
             mna.C_ref(k, common->node_index) = 1.0;
             mna.C_ref(k, contact->node_index) = -1.0;
-            mna.D_ref(k, k) = closed ? 0.0 : -mna.r_open;
+            mna.D_ref(k, k) = 0.0;
         };
         stamp(0, 1, s.position == 1);
         stamp(1, 2, s.position == 2);

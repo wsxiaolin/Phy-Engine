@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -1886,13 +1887,17 @@ void build_netlist_from_wires(phy_engine::netlist::netlist& nl,
         case 24:
         {
             ::phy_engine::model::spdt_switch s{};
-            s.position = static_cast<::std::uint8_t>(::std::clamp(*((*curr_prop_ptr)++), 0.0, 2.0));
+            double const position = *((*curr_prop_ptr)++);
+            if(!::std::isfinite(position)) { return {}; }
+            s.position = static_cast<::std::uint8_t>(::std::clamp(position, 0.0, 2.0));
             return add_model(nl, ::std::move(s));
         }
         case 25:
         {
             ::phy_engine::model::dpdt_switch s{};
-            s.position = static_cast<::std::uint8_t>(::std::clamp(*((*curr_prop_ptr)++), 0.0, 2.0));
+            double const position = *((*curr_prop_ptr)++);
+            if(!::std::isfinite(position)) { return {}; }
+            s.position = static_cast<::std::uint8_t>(::std::clamp(position, 0.0, 2.0));
             return add_model(nl, ::std::move(s));
         }
         case 50:
@@ -2074,8 +2079,8 @@ void build_netlist_from_wires(phy_engine::netlist::netlist& nl,
         {
             // Digital EIGHT_BIT_INPUT: value (0..255)
             double const v = *((*curr_prop_ptr)++);
-            auto const init = (v < 0.0) ? 0u : (v > 255.0 ? 255u : static_cast<unsigned>(v));
-            return add_model(nl, ::phy_engine::model::EIGHT_BIT_INPUT{.value = static_cast<::std::uint8_t>(init)});
+            if(!(v >= 0.0 && v <= 255.0)) { return {}; }
+            return add_model(nl, ::phy_engine::model::EIGHT_BIT_INPUT{.value = static_cast<::std::uint8_t>(v)});
         }
         case 232:
             // Digital EIGHT_BIT_DISPLAY

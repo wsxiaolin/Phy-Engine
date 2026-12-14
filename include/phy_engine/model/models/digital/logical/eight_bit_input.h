@@ -25,7 +25,8 @@ namespace phy_engine::model
         ::std::uint8_t value{};
 
         // private
-        ::std::uint8_t last_value{0xFF};
+        ::std::uint8_t last_value{};
+        bool initialized{};
     };
 
     static_assert(::phy_engine::model::model<EIGHT_BIT_INPUT>);
@@ -42,7 +43,7 @@ namespace phy_engine::model
                     clip.value = vi.ui8;
                     return true;
                 }
-                if(vi.type != ::phy_engine::model::variant_type::d || vi.d < 0.0 || vi.d > 255.0) [[unlikely]] { return false; }
+                if(vi.type != ::phy_engine::model::variant_type::d || !(vi.d >= 0.0 && vi.d <= 255.0)) [[unlikely]] { return false; }
                 clip.value = static_cast<::std::uint8_t>(vi.d);
                 return true;
             }
@@ -79,9 +80,11 @@ namespace phy_engine::model
                                                                                                  EIGHT_BIT_INPUT& clip,
                                                                                                  ::phy_engine::digital::digital_node_update_table& table,
                                                                                                  double /*tr_duration*/,
-                                                                                                 ::phy_engine::model::digital_update_method_t /*method*/) noexcept
+                                                                                                 ::phy_engine::model::digital_update_method_t method) noexcept
     {
-        bool const changed = (clip.last_value != clip.value);
+        // Sources are also visited through their queued nodes during settle.
+        // Their analog branches are created once, before that traversal.
+        bool const changed = !clip.initialized || (clip.last_value != clip.value);
         ::phy_engine::digital::need_operate_analog_node_t analog_drive{};
 
         for(int pin = 0; pin < 8; ++pin)
@@ -95,19 +98,21 @@ namespace phy_engine::model
 
             if(n->num_of_analog_node == 0)
             {
-                if(changed && n->node_information.dn.state != out)
+                if(changed || n->node_information.dn.state != out)
                 {
+                    bool const state_changed{n->node_information.dn.state != out};
                     n->node_information.dn.state = out;
-                    table.tables.insert(n);
+                    if(state_changed) { table.tables.insert(n); }
                 }
             }
-            else if(analog_drive.need_to_operate_analog_node == nullptr)
+            else if(method == ::phy_engine::model::digital_update_method_t::before_all_clk)
             {
-                analog_drive = {out == ::phy_engine::model::digital_node_statement_t::true_state ? clip.Hl : clip.Ll, n};
+                analog_drive.add(out == ::phy_engine::model::digital_node_statement_t::true_state ? clip.Hl : clip.Ll, n);
             }
         }
 
         clip.last_value = clip.value;
+        clip.initialized = true;
         return analog_drive;
     }
 

@@ -300,8 +300,11 @@ inline status_or<code_and_props> to_phy_engine_code_and_props_ec(json const& ele
     {
         auto value = get_required_float_ec(element_data, "十进制");
         if(!value) { return value.st; }
-        double const clamped = std::clamp(*value.value, 0.0, 255.0);
-        return code_and_props{PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT, { std::floor(clamped) }};
+        if(!std::isfinite(*value.value) || *value.value < 0.0 || *value.value > 255.0)
+        {
+            return err(std::errc::invalid_argument, "8bit Input value must be in [0, 255]");
+        }
+        return code_and_props{PHY_ENGINE_E_DIGITAL_EIGHT_BIT_INPUT, { std::floor(*value.value) }};
     }
     if (model_id == "8bit Display")
     {
@@ -416,6 +419,7 @@ inline status_or<code_and_props> to_phy_engine_code_and_props_ec(json const& ele
     {
         auto position = get_required_float_ec(element_data, "开关");
         if(!position) { return position.st; }
+        if(!std::isfinite(*position.value)) { return err(std::errc::invalid_argument, "switch position must be finite"); }
         int code = (model_id == "SPDT Switch") ? PHY_ENGINE_E_SWITCH_SPDT : PHY_ENGINE_E_SWITCH_DPDT;
         return code_and_props{code, { std::floor(std::clamp(*position.value, 0.0, 2.0)) }};
     }
@@ -852,8 +856,12 @@ public:
             {
                 auto value_r = detail::get_required_float_ec(el, "十进制");
                 if(!value_r) { return value_r.st; }
-                auto const value = std::floor(std::clamp(*value_r.value, 0.0, 255.0));
-                if (circuit_set_model_double_by_name(circuit_ptr_, vec_pos_[i], chunk_pos_[i], "value", 5, value) != 0)
+                auto const value = *value_r.value;
+                if(!std::isfinite(value) || value < 0.0 || value > 255.0)
+                {
+                    return detail::err(std::errc::invalid_argument, "8bit Input value must be in [0, 255]");
+                }
+                if (circuit_set_model_double_by_name(circuit_ptr_, vec_pos_[i], chunk_pos_[i], "value", 5, std::floor(value)) != 0)
                 {
                     return detail::err(std::errc::io_error, "circuit_set_model_double_by_name failed for 8bit Input value");
                 }
@@ -862,6 +870,7 @@ public:
             {
                 auto position_r = detail::get_required_float_ec(el, "开关");
                 if(!position_r) { return position_r.st; }
+                if(!std::isfinite(*position_r.value)) { return detail::err(std::errc::invalid_argument, "switch position must be finite"); }
                 auto const position = std::floor(std::clamp(*position_r.value, 0.0, 2.0));
                 if (circuit_set_model_double_by_name(circuit_ptr_, vec_pos_[i], chunk_pos_[i], "Position", 8, position) != 0)
                 {
@@ -920,10 +929,21 @@ public:
                 auto& st = el["Statistics"];
                 std::uint8_t value{};
                 auto pin_count = s.pin_digital_ord[i + 1] - s.pin_digital_ord[i];
+                auto voltage_count = s.pin_voltage_ord[i + 1] - s.pin_voltage_ord[i];
+                auto* model = circuit_ptr_ != nullptr ? ::phy_engine::netlist::get_model(
+                    static_cast<::phy_engine::circult*>(circuit_ptr_)->get_netlist(),
+                    ::phy_engine::netlist::model_pos{vec_pos_[i], chunk_pos_[i]}) : nullptr;
+                auto pin_view = model != nullptr && model->ptr != nullptr ? model->ptr->generate_pin_view() : ::phy_engine::model::pin_view{};
                 for (std::size_t pin{}; pin < std::min<std::size_t>(pin_count, 8); ++pin)
                 {
                     auto const state = s.pin_digital[s.pin_digital_ord[i] + pin];
-                    auto const high = state == PHY_ENGINE_D_H;
+                    auto const voltage = pin < voltage_count ? s.pin_voltage[s.pin_voltage_ord[i] + pin] : 0.0;
+                    auto const* node = pin < pin_view.size ? pin_view.pins[pin].nodes : nullptr;
+                    // The digital samplers encode analog pins as L (binary) or X (4-state).
+                    // Only those pins use the display's 5V threshold; digital X/Z keep mapping low.
+                    auto const high = node != nullptr && node->num_of_analog_node != 0
+                                        ? std::isfinite(voltage) && voltage >= 5.0
+                                        : state == PHY_ENGINE_D_H;
                     auto const bit = static_cast<unsigned>(7 - pin);
                     if(high) { value |= static_cast<std::uint8_t>(1u << bit); }
                     st[std::to_string(pin)] = high ? 1 : 0;
